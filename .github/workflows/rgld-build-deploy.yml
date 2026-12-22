@@ -72,8 +72,7 @@ jobs:
         env:
           HOST: ${{ vars.DEPLOY_HOST }}
           PORT: ${{ vars.DEPLOY_PORT || '22' }}
-          USER: ${{ vars.DEPLOY_USER }}
-          DIR: ${{ vars.DEPLOY_DIR || '/opt/uptime-kuma' }}
+          USER: ${{ vars.DEPLOY_USER || 'deploy' }}
           KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
           TAG: ${{ needs.image.outputs.tag }}
@@ -81,5 +80,5 @@ jobs:
           install -m 700 -d ~/.ssh
           printf '%s\n' "$KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          ssh -i ~/.ssh/id_deploy -p "$PORT" -o BatchMode=yes "$USER@$HOST" \
-            "cd '$DIR' && IMAGE_TAG='$TAG' docker compose pull -q && IMAGE_TAG='$TAG' docker compose up -d && sleep 30 && docker compose ps"
+          # The key's forced command (.rgld/bootstrap.sh) deploys the tag it is given, nothing else.
+          ssh -i ~/.ssh/id_deploy -p "$PORT" -o BatchMode=yes "$USER@$HOST" "$TAG"
