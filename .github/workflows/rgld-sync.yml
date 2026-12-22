@@ -1,0 +1,77 @@
+# R-Gld fork: every night, mirrors upstream `master` and merges a new stable release (x.y.z tags
+# of the followed major version) into `main`, which then builds and deploys. See .rgld/README.md.
+name: "R-Gld: sync upstream"
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: rgld-sync
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: https://github.com/louislam/uptime-kuma.git
+  # Stable releases followed: 2.x.y. Change to ^3\. once v3 is stable (and merge it by hand).
+  RELEASES: ^2\.[0-9]+\.[0-9]+$
+
+jobs:
+  sync:
+    name: Sync
+    runs-on: ubuntu-latest
+    steps:
+      # A fine-grained token (this repository only; Contents and Workflows: read and write):
+      # upstream changes workflows, which GITHUB_TOKEN may not push. Its pushes also start the
+      # build and deploy, which GITHUB_TOKEN's would not.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN }}
+
+      - name: Mirror upstream master
+        run: |
+          git remote add upstream "$UPSTREAM"
+          git fetch --quiet --tags upstream master
+          git push --force origin refs/remotes/upstream/master:refs/heads/master
+
+      - name: Merge a new stable release into main
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+        run: |
+          latest=$(git tag -l | grep -E "$RELEASES" | sort -V | tail -1)
+          if [ -z "$latest" ]; then echo "::error::no tag matches $RELEASES"; exit 1; fi
+          if git merge-base --is-ancestor "$latest" HEAD; then
+            echo "main already has $latest" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git merge --no-commit --no-ff "$latest" >/dev/null; then
+            {
+              echo "### ❌ $latest conflicts with main"
+              echo
+              git diff --name-only --diff-filter=U | sed 's/^/- /'
+              echo
+              echo "Merge it by hand: \`git fetch upstream --tags && git checkout main && git merge -S $latest\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          git merge --abort
+          # Merged by GitHub, so the merge commit is signed; its push builds and deploys.
+          gh api "repos/$GITHUB_REPOSITORY/merges" -f base=main -f head="$(git rev-parse "$latest^{commit}")" \
+            -f commit_message="Merge upstream release $latest" --jq .sha
+          echo "### ✅ Merged $latest into main" >> "$GITHUB_STEP_SUMMARY"
+
+      # Upstream's own workflows (releases, issue bots, nightly builds) are not for this fork.
+      - name: Keep upstream workflows disabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows" --paginate --jq '.workflows[] | select(.state == "active") | select(.path | test("/rgld-") | not) | .id' |
+            while read -r id; do gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$id/disable" && echo "disabled $id"; done

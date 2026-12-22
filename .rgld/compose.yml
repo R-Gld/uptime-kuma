@@ -1,0 +1,17 @@
+# On the server, in /opt/uptime-kuma: the image built by .github/workflows/rgld-build-deploy.yml.
+services:
+  uptime-kuma:
+    image: ghcr.io/r-gld/uptime-kuma:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3001:3001" # behind a reverse proxy (HTTPS) or an SSH tunnel
+    volumes:
+      - data:/app/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  data:
